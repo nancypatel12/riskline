@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from riskline.schema import COLUMNS, RANGES, TARGET
+from riskline.schema import COLUMNS, FEATURES, RANGES, TARGET
 
 
 class DataValidationError(ValueError):
@@ -35,29 +35,30 @@ def load(path: str | Path) -> pd.DataFrame:
     return df.drop(columns="id")[[*COLUMNS, TARGET]]
 
 
-def validate(df: pd.DataFrame, min_rows: int = 100, *, require_target: bool = True) -> pd.DataFrame:
-    """Validate all inputs and any supplied labels, even when labels are optional."""
+def validate(df: pd.DataFrame, min_rows: int = 100, *, training: bool = True) -> pd.DataFrame:
+    """List every violation at once. Outside training, only FEATURES are required."""
     errors = []
-    columns = [*COLUMNS, TARGET] if require_target or TARGET in df else COLUMNS
-    missing = set(columns) - set(df.columns)
+    known = [*COLUMNS, TARGET]
+    missing = set(known if training else FEATURES) - set(df.columns)
     if missing:
         raise DataValidationError(f"missing columns: {sorted(missing)}")
     if len(df) < min_rows:
         errors.append(f"only {len(df)} rows (< {min_rows})")
+    columns = [c for c in known if c in df]
     for col in columns:
         if not pd.api.types.is_numeric_dtype(df[col]):
             errors.append(f"{col}: non-numeric dtype {df[col].dtype}")
         elif df[col].isna().any():
             errors.append(f"{col}: {int(df[col].isna().sum())} nulls")
     for col, (lo, hi) in RANGES.items():
-        if pd.api.types.is_numeric_dtype(df[col]):
+        if col in df and pd.api.types.is_numeric_dtype(df[col]):
             bad = int(((df[col] < lo) | (df[col] > hi)).sum())
             if bad:
                 errors.append(f"{col}: {bad} values outside [{lo}, {hi}]")
     if TARGET in df:
         if not set(df[TARGET].unique()) <= {0, 1}:
             errors.append(f"{TARGET}: labels must be 0/1")
-        elif df[TARGET].nunique() < 2:
+        elif training and df[TARGET].nunique() < 2:
             errors.append(f"{TARGET}: only one class present")
     if errors:
         raise DataValidationError("; ".join(errors))

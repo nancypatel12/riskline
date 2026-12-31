@@ -24,9 +24,9 @@ Or `make docker`. The image trains on the real data at build time and serves as 
 ### Check a CSV for drift
 
 Run `python -m riskline.drift current.csv` from the project root to compare
-each feature with the production reference. The CSV needs the same input
-columns as the training data, with at least 100 rows. The `default` column
-is optional and is validated when present.
+each feature with the production reference. The CSV needs the 20 model
+features, named as in the API, and at least 500 rows. `sex`, `age`,
+`marriage` and `default` are optional: validated, not compared.
 
 Use `python -m riskline.drift current.csv --version v1 --fail-on-alert` to
 check a specific version and exit 1 if any feature reaches an alert
