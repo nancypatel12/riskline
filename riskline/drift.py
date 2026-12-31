@@ -14,6 +14,7 @@ from riskline.registry import Registry
 
 EPS = 1e-6
 DISCRETE = 20  # features with at most this many distinct values are binned by value
+MIN_ROWS = 500  # smaller samples give false alarms
 
 
 def psi(reference, current, bins: int = 10) -> float:
@@ -41,7 +42,7 @@ def report(reference: pd.DataFrame, current: pd.DataFrame, psi_warn=0.1, psi_ale
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compare a CSV with a registered training reference.")
-    parser.add_argument("current", type=Path, help="current data in CSV format (target optional)")
+    parser.add_argument("current", type=Path, help="current data in CSV format (model features required)")
     parser.add_argument("--version", help="registry version, e.g. v1 (default: production)")
     parser.add_argument("--fail-on-alert", action="store_true", help="exit 1 if any feature raises an alert")
     args = parser.parse_args(argv)
@@ -49,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--version must be a registry version such as v1")
 
     try:
-        current = data.validate(pd.read_csv(args.current), require_target=False)
+        current = data.validate(pd.read_csv(args.current), MIN_ROWS, training=False)
         cfg = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))
         _, _, reference = Registry(cfg["registry"]).load(args.version)
         table = report(reference, current, **cfg["drift"])

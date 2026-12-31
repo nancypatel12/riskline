@@ -6,7 +6,7 @@ import yaml
 from riskline import data, drift
 from riskline.drift import psi, report
 from riskline.registry import Registry
-from riskline.schema import FEATURES, TARGET
+from riskline.schema import FEATURES, PROTECTED, TARGET
 
 
 def test_psi_zero_for_same_distribution():
@@ -52,7 +52,7 @@ def test_drift_cli(df, trained, cfg, tmp_path, monkeypatch, capsys, options, exp
     assert registry.register(model, card, df[FEATURES]) == ("v2", True)
     config = {"registry": str(registry.root), "drift": cfg["drift"]}
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
-    current = df if "--version" in options else df.drop(columns=TARGET)
+    current = df if "--version" in options else df[FEATURES]
     path = tmp_path / "current.csv"
     current.to_csv(path, index=False)
     assert drift.main([str(path), *options]) == expected
@@ -76,8 +76,33 @@ def test_drift_cli_rejects_bad_csv(df, tmp_path, capsys, column, value, message)
     assert message in capsys.readouterr().err
 
 
+def test_drift_cli_rejects_small_csv(df, tmp_path, capsys):
+    path = tmp_path / "small.csv"
+    df.head(drift.MIN_ROWS - 1).to_csv(path, index=False)
+    with pytest.raises(SystemExit) as exc:
+        drift.main([str(path)])
+    assert exc.value.code == 2
+    assert "only 499 rows (< 500)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("extra", [[], [TARGET], [*PROTECTED, TARGET]])
+def test_validate_requires_only_features_outside_training(df, extra):
+    current = df[[*FEATURES, *extra]]
+    assert data.validate(current, training=False) is current
+
+
+def test_validate_rejects_missing_feature_outside_training(df):
+    with pytest.raises(data.DataValidationError, match="limit_bal"):
+        data.validate(df.drop(columns="limit_bal"), training=False)
+
+
 def test_validate_still_requires_labels_for_training(df):
-    unlabeled = df.drop(columns=TARGET)
     with pytest.raises(data.DataValidationError, match="missing columns"):
-        data.validate(unlabeled)
-    assert data.validate(unlabeled, require_target=False) is unlabeled
+        data.validate(df.drop(columns=TARGET))
+
+
+def test_validate_needs_both_classes_only_for_training(df):
+    one_class = df.assign(**{TARGET: 0})
+    with pytest.raises(data.DataValidationError, match="only one class"):
+        data.validate(one_class)
+    assert data.validate(one_class, training=False) is one_class
