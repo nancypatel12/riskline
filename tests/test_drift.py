@@ -1,7 +1,12 @@
 import numpy as np
 import pandas as pd
+import pytest
+import yaml
 
+from riskline import data, drift
 from riskline.drift import psi, report
+from riskline.registry import Registry
+from riskline.schema import FEATURES, TARGET
 
 
 def test_psi_zero_for_same_distribution():
@@ -29,3 +34,50 @@ def test_report_flags_only_shifted_feature():
     r = report(ref, cur).set_index("feature")
     assert r.loc["a", "status"] == "alert"
     assert r.loc["b", "status"] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("options", "expected", "status"),
+    [
+        (["--fail-on-alert"], 0, "ok"),
+        (["--version", "v1"], 0, "alert"),
+        (["--version", "v1", "--fail-on-alert"], 1, "alert"),
+    ],
+)
+def test_drift_cli(df, trained, cfg, tmp_path, monkeypatch, capsys, options, expected, status):
+    monkeypatch.chdir(tmp_path)
+    model, card, _ = trained
+    registry = Registry(tmp_path / "models")
+    registry.register(model, card, df[FEATURES].assign(limit_bal=1_000_000))
+    assert registry.register(model, card, df[FEATURES]) == ("v2", True)
+    config = {"registry": str(registry.root), "drift": cfg["drift"]}
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    current = df if "--version" in options else df.drop(columns=TARGET)
+    path = tmp_path / "current.csv"
+    current.to_csv(path, index=False)
+    assert drift.main([str(path), *options]) == expected
+    header, *rows = capsys.readouterr().out.splitlines()
+    assert header.split() == ["feature", "psi", "ks", "status"]
+    statuses = {row.split()[0]: row.split()[-1] for row in rows}
+    assert set(statuses) == set(FEATURES)
+    assert statuses["limit_bal"] == status
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "message"),
+    [("age", 200, "outside"), (TARGET, 2, "labels must be 0/1")],
+)
+def test_drift_cli_rejects_bad_csv(df, tmp_path, capsys, column, value, message):
+    path = tmp_path / "invalid.csv"
+    df.assign(**{column: value}).to_csv(path, index=False)
+    with pytest.raises(SystemExit) as exc:
+        drift.main([str(path)])
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_validate_still_requires_labels_for_training(df):
+    unlabeled = df.drop(columns=TARGET)
+    with pytest.raises(data.DataValidationError, match="missing columns"):
+        data.validate(unlabeled)
+    assert data.validate(unlabeled, require_target=False) is unlabeled
