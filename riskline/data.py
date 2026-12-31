@@ -35,15 +35,16 @@ def load(path: str | Path) -> pd.DataFrame:
     return df.drop(columns="id")[[*COLUMNS, TARGET]]
 
 
-def validate(df: pd.DataFrame, min_rows: int = 100) -> pd.DataFrame:
-    """Fail loudly, listing every violation at once."""
+def validate(df: pd.DataFrame, min_rows: int = 100, *, require_target: bool = True) -> pd.DataFrame:
+    """Validate all inputs and any supplied labels, even when labels are optional."""
     errors = []
-    missing = set([*COLUMNS, TARGET]) - set(df.columns)
+    columns = [*COLUMNS, TARGET] if require_target or TARGET in df else COLUMNS
+    missing = set(columns) - set(df.columns)
     if missing:
         raise DataValidationError(f"missing columns: {sorted(missing)}")
     if len(df) < min_rows:
         errors.append(f"only {len(df)} rows (< {min_rows})")
-    for col in [*COLUMNS, TARGET]:
+    for col in columns:
         if not pd.api.types.is_numeric_dtype(df[col]):
             errors.append(f"{col}: non-numeric dtype {df[col].dtype}")
         elif df[col].isna().any():
@@ -53,10 +54,11 @@ def validate(df: pd.DataFrame, min_rows: int = 100) -> pd.DataFrame:
             bad = int(((df[col] < lo) | (df[col] > hi)).sum())
             if bad:
                 errors.append(f"{col}: {bad} values outside [{lo}, {hi}]")
-    if not set(df[TARGET].unique()) <= {0, 1}:
-        errors.append(f"{TARGET}: labels must be 0/1")
-    elif df[TARGET].nunique() < 2:
-        errors.append(f"{TARGET}: only one class present")
+    if TARGET in df:
+        if not set(df[TARGET].unique()) <= {0, 1}:
+            errors.append(f"{TARGET}: labels must be 0/1")
+        elif df[TARGET].nunique() < 2:
+            errors.append(f"{TARGET}: only one class present")
     if errors:
         raise DataValidationError("; ".join(errors))
     return df

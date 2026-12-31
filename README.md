@@ -21,6 +21,18 @@ make serve        # http://localhost:8000/docs
 
 Or `make docker`. The image trains on the real data at build time and serves as a non-root user.
 
+### Check a CSV for drift
+
+Run `python -m riskline.drift current.csv` from the project root to compare
+each feature with the production reference. The CSV needs the same input
+columns as the training data, with at least 100 rows. The `default` column
+is optional and is validated when present.
+
+Use `python -m riskline.drift current.csv --version v1 --fail-on-alert` to
+check a specific version and exit 1 if any feature reaches an alert
+threshold in `config.yaml`. Warnings alone exit 0. Without `--fail-on-alert`
+the command reports alerts without failing. Invalid input exits 2.
+
 ## Results
 
 Every number here is reproduced by `make train drift bench privacy fairness calibration sweep sweep-seeds`.
